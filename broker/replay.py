@@ -154,7 +154,9 @@ def main(argv=None) -> int:
     ap.add_argument("--policy", default="fair_share")
     ap.add_argument("--compare", default="fifo_priority",
                     help="second policy to run for comparison ('none' to skip)")
-    ap.add_argument("--idle-minutes", type=float, default=8.0)
+    ap.add_argument("--idle-minutes", type=float,
+                    default=BrokerConfig().idle_minutes,
+                    help="idle reaper threshold; defaults to the service default")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--multi-tenant", action="store_true",
                     help="allow two teams on one node (breaks Security's rule)")
@@ -188,7 +190,7 @@ def main(argv=None) -> int:
             ("fair_share, single-tenant", cfg_for("fair_share")),
             ("fifo_priority, single-tenant", cfg_for("fifo_priority")),
             ("fair_share, MULTI-tenant", cfg_for("fair_share", single_tenant=False)),
-            ("fair_share, idle reaper 2m", cfg_for("fair_share", idle_minutes=2)),
+            ("fair_share, idle reaper 8m", cfg_for("fair_share", idle_minutes=8)),
             ("fair_share, idle reaper 20m", cfg_for("fair_share", idle_minutes=20)),
             ("fair_share, interruptible on", cfg_for("fair_share", use_interruptible=True)),
         ]
