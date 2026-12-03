@@ -137,6 +137,7 @@ class Broker:
         self.store.save_job(job)
         self.store.set_meta("job_counter", int(job.id.split("-")[1]))
         self._schedule()
+        self._persist_meta()
         return job, True
 
     def cancel(self, job_id: str) -> Job:
@@ -152,6 +153,7 @@ class Broker:
             self.store.save_job(job)
             self._say(f"{job.id} cancelled while queued")
         self._schedule()
+        self._persist_meta()
         return job
 
     def complete(self, job_id: str, outcome: str = "succeeded") -> Job:
@@ -161,6 +163,7 @@ class Broker:
             return job
         self._finish(job, JobState.SUCCEEDED if outcome == "succeeded" else JobState.FAILED)
         self._schedule()
+        self._persist_meta()
         return job
 
     @property
@@ -203,6 +206,7 @@ class Broker:
             self.clock.set_now(entry.at)
             self._handle(entry.kind, entry.payload)
             processed += 1
+        self._persist_meta()
         return processed
 
     def _handle(self, kind: str, payload) -> None:

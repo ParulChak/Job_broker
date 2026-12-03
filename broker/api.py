@@ -262,9 +262,14 @@ def create_app(db_path: str | None = None, cfg: BrokerConfig | None = None,
             b = B()
             if body.policy is not None:
                 from .scheduler import make_policy
-                b.policy = make_policy(body.policy)
+                try:
+                    b.policy = make_policy(body.policy)
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc)) from exc
                 b.cfg.policy = body.policy
             if body.idle_minutes is not None:
+                if body.idle_minutes < 0:
+                    raise HTTPException(400, "idle_minutes must be >= 0")
                 b.cfg.idle_minutes = body.idle_minutes
             if body.single_tenant is not None:
                 b.cfg.single_tenant = body.single_tenant
