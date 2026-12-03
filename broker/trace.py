@@ -23,16 +23,39 @@ Repair rules, in short:
                                      there is no wait time and no place in
                                      the queue; this is the one thing we
                                      cannot invent.
-  duplicate job_id                -> kept, but the id is suffixed. The
-                                     broker's own idempotency key is the
-                                     id, so a true duplicate submission
-                                     collapses to one job (requirement 1);
-                                     we only de-duplicate rows that differ.
+  gpus larger than the biggest    -> REJECTED. A job runs on one node and
+  node (8)                           the largest node has 8 GPUs, so this
+                                     can never be placed. The API would
+                                     answer 400; the loader counts it and
+                                     leaves it out rather than quietly
+                                     shrinking it to 8 and reporting a wait
+                                     time for work that could not run.
   unknown priority                -> "normal"
+
+DUPLICATE SUBMISSIONS
+This trace has no job_id column, so the idempotency key is derived from the
+row's content: the UTC-normalised timestamp plus team, GPUs, estimate,
+actual, priority and outcome. Two rows identical in all of those are treated
+as *one* submission recorded twice -- which is exactly what requirement 1
+asks the broker to collapse, and exactly what a client retrying after a
+timeout produces.
+
+Normalising to UTC first matters: one pair in this trace is the same
+submission written once as `18:01:00Z` and once as `19:01:00+01:00`. On the
+raw strings they look like two jobs; in UTC they are one.
+
+The judgement call is in the 06:10-06:15 burst, where ~200 near-identical
+1-GPU jobs arrive within five minutes. A handful of those share a timestamp
+AND a duration, and collapsing them may merge two genuinely distinct jobs.
+I collapse them anyway, because a broker cannot tell the difference either
+-- that is the whole reason the client is asked to supply the key. Pass
+`--keep-duplicates` to the replay to treat every row as its own job and see
+what it costs.
 """
 from __future__ import annotations
 
 import csv
+import hashlib
 import math
 import statistics
 from collections import Counter
@@ -129,16 +152,23 @@ def _parse_time(value: str) -> datetime | float | None:
 
 
 def _round_up_gpus(n: float) -> int:
+    """Round up to a legal size. Returns 0 if no node is big enough."""
     for v in VALID_GPUS:
         if n <= v:
             return v
-    return 8
+    return 0
 
 
-def load_trace(path: str) -> TraceReport:
+def load_trace(path: str, keep_duplicates: bool = False) -> TraceReport:
     rep = TraceReport()
     with open(path, newline="", encoding="utf-8-sig") as fh:
-        reader = csv.DictReader(fh)
+        sample = fh.read(8192)
+        fh.seek(0)
+        try:                      # tolerate tab- or semicolon-separated files
+            dialect = csv.Sniffer().sniff(sample, delimiters=",\t;|")
+        except csv.Error:
+            dialect = csv.excel
+        reader = csv.DictReader(fh, dialect=dialect)
         header = reader.fieldnames or []
         cols = {k: _pick(header, k) for k in ALIASES}
         rep.columns = dict(cols)
@@ -185,15 +215,6 @@ def load_trace(path: str) -> TraceReport:
                 submitted *= 60.0
                 rep.issues["assumed bare numeric times are MINUTES"] += 1
 
-        jid = (r.get(cols["job_id"]) or "").strip() if cols["job_id"] else ""
-        if not jid:
-            jid = f"row{idx}"
-            rep.issues["missing job_id -> synthesised"] += 1
-        seen_ids[jid] += 1
-        if seen_ids[jid] > 1:
-            rep.issues["duplicate job_id -> suffixed"] += 1
-            jid = f"{jid}#{seen_ids[jid]}"
-
         team = (r.get(cols["team"]) or "").strip() if cols["team"] else ""
         if not team:
             team = "unknown"
@@ -209,6 +230,10 @@ def load_trace(path: str) -> TraceReport:
             g = 1.0
             rep.issues["gpus <= 0 -> 1"] += 1
         gpus = _round_up_gpus(g)
+        if gpus == 0:
+            rep.issues[f"REJECTED: gpus {gpus_raw!r} exceeds the largest node (8)"] += 1
+            rep.dropped.append(str(r))
+            continue
         if gpus != g:
             rep.issues[f"gpus {gpus_raw!r} not in {VALID_GPUS} -> rounded up"] += 1
 
@@ -249,6 +274,23 @@ def load_trace(path: str) -> TraceReport:
             outcome = {"success": "succeeded", "ok": "succeeded", "done": "succeeded",
                        "error": "failed", "cancel": "cancelled",
                        "killed": "cancelled"}.get(outcome, "succeeded")
+
+        # Idempotency key. If the trace carries ids, use them; otherwise
+        # derive one from the row's content so that a submission recorded
+        # twice collapses to one job (requirement 1).
+        jid = (r.get(cols["job_id"]) or "").strip() if cols["job_id"] else ""
+        if not jid:
+            fingerprint = "|".join(str(x) for x in
+                                   (round(submitted, 3), team, gpus, est, actual,
+                                    prio, outcome))
+            jid = "t-" + hashlib.sha1(fingerprint.encode()).hexdigest()[:12]
+        seen_ids[jid] += 1
+        if seen_ids[jid] > 1:
+            if keep_duplicates:
+                rep.issues["duplicate row -> kept as a separate job"] += 1
+                jid = f"{jid}#{seen_ids[jid]}"
+            else:
+                rep.issues["duplicate row -> collapsed by idempotency key"] += 1
 
         rep.rows.append(TraceRow(
             job_id=jid, team=team, gpus=gpus, est_minutes=est,

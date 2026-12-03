@@ -139,6 +139,8 @@ def run(report: TraceReport, cfg: BrokerConfig, label: str) -> ReplayResult:
             "launch_rejections": broker.provider.launch_rejections,
             "dead_launches": sum(1 for n in broker.nodes.values()
                                  if n.state.value == "failed"),
+            "jobs_created": len(broker.jobs),
+            "rows_submitted": len(report.rows),
             "job_states": states,
             "sim_hours": round(broker.clock.now() / 3600, 1),
             "requeued_after_interruption": sum(j.restarts for j in broker.jobs.values()),
@@ -158,12 +160,15 @@ def main(argv=None) -> int:
                     help="allow two teams on one node (breaks Security's rule)")
     ap.add_argument("--interruptible", action="store_true",
                     help="allow 35%%-price interruptible nodes")
+    ap.add_argument("--keep-duplicates", action="store_true",
+                    help="treat identical rows as separate jobs instead of "
+                         "collapsing them through the idempotency key")
     ap.add_argument("--sweep", action="store_true",
                     help="run the full matrix used in ANALYSIS.md")
     ap.add_argument("--json", help="write raw results here")
     args = ap.parse_args(argv)
 
-    report = load_trace(args.trace)
+    report = load_trace(args.trace, keep_duplicates=args.keep_duplicates)
     print("=" * 78)
     print("DATA QUALITY")
     print("=" * 78)

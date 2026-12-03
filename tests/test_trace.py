@@ -49,8 +49,54 @@ def test_loader_repairs_what_it_can_and_says_so(messy_csv):
     assert unknown.actual_minutes == 15               # -15 -> 15
     assert unknown.priority == "normal"               # 'urgent' -> normal
     assert unknown.est_minutes > 0                    # filled from the median
-    assert any(r.job_id.startswith("a1#") for r in rep.rows)   # dup suffixed
     assert rep.issues                                 # and all of it is reported
+
+
+def test_identical_rows_share_an_idempotency_key(tmp_path):
+    """No job_id column, so the key comes from the row's content. Two
+    identical rows are one submission recorded twice."""
+    path = tmp_path / "dupes.csv"
+    rows = [{k: v for k, v in ROWS[0].items() if k != "job_id"} for _ in range(2)]
+    with open(path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
+        w.writeheader()
+        w.writerows(rows)
+    rep = load_trace(str(path))
+    assert len({r.job_id for r in rep.rows}) == 1
+    assert any("collapsed" in k for k in rep.issues)
+    # ...and the escape hatch keeps them apart.
+    kept = load_trace(str(path), keep_duplicates=True)
+    assert len({r.job_id for r in kept.rows}) == 2
+
+
+def test_timezone_offsets_are_normalised_before_deduplication(tmp_path):
+    """The same submission written once as 18:01Z and once as 19:01+01:00
+    is one job, not two."""
+    path = tmp_path / "tz.csv"
+    base = {k: v for k, v in ROWS[0].items() if k != "job_id"}
+    rows = [{**base, "submitted_at": "2025-03-05T18:01:00Z"},
+            {**base, "submitted_at": "2025-03-05T19:01:00+01:00"}]
+    with open(path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
+        w.writeheader()
+        w.writerows(rows)
+    rep = load_trace(str(path))
+    assert len({r.job_id for r in rep.rows}) == 1
+
+
+def test_a_job_too_big_for_any_node_is_rejected(tmp_path):
+    """The largest node has 8 GPUs and a job runs on one node, so a 16-GPU
+    request can never be placed. We reject it rather than silently shrink it."""
+    path = tmp_path / "big.csv"
+    rows = [{k: v for k, v in ROWS[0].items() if k != "job_id"}]
+    rows[0]["gpus"] = "16"
+    with open(path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
+        w.writeheader()
+        w.writerows(rows)
+    rep = load_trace(str(path))
+    assert rep.rows == [] and len(rep.dropped) == 1
+    assert any("REJECTED" in k for k in rep.issues)
 
 
 def test_times_become_offsets_from_the_first_submission(messy_csv):

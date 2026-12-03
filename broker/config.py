@@ -9,7 +9,15 @@ from .clock import MINUTE
 class BrokerConfig:
     policy: str = "fair_share"
     # Requirement 3: idle reaper threshold, configurable.
-    idle_minutes: float = 8.0
+    #
+    # Was 8 minutes -- "slightly longer than a worst-case boot" -- until the
+    # real trace was measured across five seeds. 2 minutes is both cheaper
+    # AND faster there, which is not obvious: an idle node holds one of the
+    # ten node slots, so keeping it warm can block the launch of a node that
+    # actually fits the queue. The 10-minute billing minimum is enforced
+    # separately in _reap_idle, so a short threshold cannot cause thrash --
+    # we never give back a node we have not finished paying for.
+    idle_minutes: float = 2.0
     # Security's rule: one team's data must never sit on a machine at the
     # same time as another team's job. Default ON; the replay can turn it
     # off to price what the rule costs.

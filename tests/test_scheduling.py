@@ -155,3 +155,33 @@ def test_never_exceeds_the_ten_node_limit(make_broker):
     b.drain(horizon=24 * 3600)
     assert max(len(b.provider.alive_ids) for _ in [0]) <= 10
     assert all(sum(1 for n in b.nodes.values() if n.alive) <= 10 for _ in [0])
+
+
+def test_fairness_cap_never_leaves_a_paid_for_gpu_idle(make_broker):
+    """The regression the real trace found.
+
+    One team bursts while another team has a single queued job that cannot
+    fit anywhere. The bursting team must still be allowed onto GPUs that are
+    already running and already paid for -- holding them back is not
+    fairness, it is waste, because the team being protected cannot use them.
+    """
+    b = make_broker(policy="fair_share", single_tenant=False)
+    # Give 'hog' a big warm node and a lot of recent usage.
+    b.usage.add("hog", 50 * 3600, 0.0)
+    # A 2-GPU job lands on a 4-GPU node, leaving two GPUs paid for and idle.
+    seed, _ = b.submit(team="hog", gpus=2, est_minutes=600, actual_minutes=600)
+    b.drain(horizon=30 * MINUTE)
+    node = b.nodes[seed.node_id]
+    free_before = node.free_gpus(b.jobs)
+    assert free_before == 2
+
+    # 'quiet' wants 8 GPUs, which will not fit in the hole.
+    b.submit(team="quiet", gpus=8, est_minutes=60, actual_minutes=60)
+    # 'hog' bursts with jobs that fit exactly into the idle GPUs.
+    for i in range(free_before):
+        b.submit(team="hog", gpus=1, est_minutes=30, actual_minutes=30,
+                 idempotency_key=f"burst{i}")
+    b.run_until(b.clock.now() + 2 * MINUTE)
+
+    assert node.free_gpus(b.jobs) == 0, \
+        "idle GPUs were held back from the only team that could use them"

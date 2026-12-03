@@ -421,26 +421,45 @@ class Broker:
         return out
 
     def _schedule(self) -> None:
-        """Requirement 2. Place what fits; launch for what does not."""
-        caps = self._team_caps()
-        running = self._running_gpus_by_team()
-        unplaced: list[Job] = []
+        """Requirement 2. Place what fits; launch for what does not.
 
+        Note what the fairness cap does NOT do here: it never stops a job
+        landing on a GPU that is already running and already paid for. An
+        earlier version checked the cap in this loop, and the trace showed
+        why that is wrong -- during the 06:10 burst one team was held to its
+        share while half the cluster sat idle, because the teams it was
+        being fair to had nothing to run. The cap belongs on *launching new
+        nodes*, which is the scarce, expensive decision. See _launch_candidate.
+        """
+        unplaced: list[Job] = []
         for job in self.ordered_queue():
-            cap = caps.get(job.team)
-            if cap is not None and running.get(job.team, 0) + job.gpus > cap \
-                    and running.get(job.team, 0) > 0:
-                continue        # over its share while others wait; skip this round
             node = self._best_fit(job)
             if node is not None:
                 self._start(job, node)
-                running[job.team] = running.get(job.team, 0) + job.gpus
             else:
                 unplaced.append(job)
 
         if unplaced:
             self._maybe_launch(unplaced)
         self._ensure_tick()
+
+    def _launch_candidate(self, unplaced: list[Job]) -> Job:
+        """Which blocked job we are willing to buy a new node for.
+
+        This is where fairness between teams actually bites: a team already
+        over its share does not get the cluster's next node while another
+        team is waiting for one. If every waiting team is over share, we
+        launch for the head of the queue anyway rather than stalling.
+        """
+        caps = self._team_caps()
+        if not caps:
+            return unplaced[0]
+        running = self._running_gpus_by_team()
+        for job in unplaced:
+            cap = caps.get(job.team)
+            if cap is None or running.get(job.team, 0) + job.gpus <= cap:
+                return job
+        return unplaced[0]
 
     def _pending_capacity(self) -> dict[str, int]:
         """GPUs already paid for but not yet usable, by node id."""
@@ -465,7 +484,7 @@ class Broker:
         if len(self.provider.alive_ids) >= self.cfg.max_nodes:
             return
 
-        job = unplaced[0]       # highest-ranked job the queue could not place
+        job = self._launch_candidate(unplaced)
         node_type = self._choose_type(unplaced, job)
         interruptible = self.cfg.use_interruptible and self._spot_ok(job)
         try:
