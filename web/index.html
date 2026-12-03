@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Northwind Job Broker</title>
+<style>
+:root{
+  --bg:#f6f7f9; --panel:#fff; --ink:#15181d; --muted:#697182; --line:#e2e5ea;
+  --accent:#2f6df6; --ok:#17864b; --warn:#b46b00; --bad:#c0362c; --idle:#9aa3b2;
+  --queued:#8a6dd4; --running:#17864b; --radius:10px;
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#0f1216;--panel:#171b21;--ink:#e8ebf0;--muted:#8e97a7;--line:#262c35;
+        --accent:#6c9bff;--ok:#43c07d;--warn:#e0a44a;--bad:#f0756a;--idle:#5b6472;--queued:#a98ff0;}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:14px/1.5 ui-sans-serif,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;
+  padding:14px 20px;border-bottom:1px solid var(--line);background:var(--panel);
+  position:sticky;top:0;z-index:5}
+h1{font-size:16px;margin:0;font-weight:650;letter-spacing:-.01em}
+h2{font-size:13px;margin:0 0 10px;font-weight:650;text-transform:uppercase;
+  letter-spacing:.06em;color:var(--muted)}
+.wrap{padding:20px;display:grid;gap:16px;max-width:1500px;margin:0 auto}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+.tile .v{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.tile .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.tile .sub{font-size:11px;color:var(--muted);margin-top:2px}
+.cols{display:grid;grid-template-columns:1.25fr 1fr;gap:16px}
+@media(max-width:1000px){.cols{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{text-align:left;font-size:11px;color:var(--muted);text-transform:uppercase;
+  letter-spacing:.05em;font-weight:600;padding:4px 8px 6px;border-bottom:1px solid var(--line)}
+td{padding:6px 8px;border-bottom:1px solid var(--line)}
+tr:last-child td{border-bottom:none}
+td.r,th.r{text-align:right}
+.pill{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600}
+.p-high{background:color-mix(in srgb,var(--bad) 18%,transparent);color:var(--bad)}
+.p-normal{background:color-mix(in srgb,var(--muted) 18%,transparent);color:var(--muted)}
+.p-low{background:color-mix(in srgb,var(--idle) 18%,transparent);color:var(--idle)}
+.s-running{color:var(--running);font-weight:600}
+.s-queued{color:var(--queued);font-weight:600}
+.s-launching{color:var(--warn);font-weight:600}
+.s-ready{color:var(--ok);font-weight:600}
+.s-draining{color:var(--bad);font-weight:600}
+.bar{display:flex;gap:2px;height:18px;align-items:stretch;margin-top:4px}
+.bar i{flex:1;border-radius:3px;background:color-mix(in srgb,var(--idle) 32%,transparent)}
+.bar i.on{background:var(--running)}
+.bar i.boot{background:color-mix(in srgb,var(--warn) 60%,transparent)}
+button{font:inherit;padding:5px 11px;border-radius:7px;border:1px solid var(--line);
+  background:var(--panel);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--accent);color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary:hover{opacity:.9;color:#fff}
+button.link{border:none;background:none;color:var(--bad);padding:2px 6px}
+input,select{font:inherit;padding:5px 8px;border-radius:7px;border:1px solid var(--line);
+  background:var(--bg);color:var(--ink);min-width:0}
+form.submit{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;align-items:end}
+label{display:block;font-size:11px;color:var(--muted);margin-bottom:3px;
+  text-transform:uppercase;letter-spacing:.05em}
+.log{font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:260px;
+  overflow:auto;color:var(--muted);white-space:pre-wrap}
+.clock{font-variant-numeric:tabular-nums;font-weight:600}
+.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.muted{color:var(--muted)}
+.empty{color:var(--muted);padding:14px 8px;text-align:center}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;margin-right:5px}
+.dot.plentiful{background:var(--ok)} .dot.scarce{background:var(--bad)}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Northwind Job Broker</h1>
+    <div class="muted" style="font-size:12px">
+      sim clock <span class="clock" id="clock">—</span> ·
+      <span id="regime"></span> ·
+      policy <strong id="policy">—</strong>
+    </div>
+  </div>
+  <div class="controls">
+    <label style="margin:0">speed
+      <select id="speed">
+        <option value="0">paused</option>
+        <option value="60" selected>60x</option>
+        <option value="300">300x</option>
+        <option value="1800">1800x</option>
+      </select>
+    </label>
+    <button id="adv10">+10 min</button>
+    <button id="adv60">+1 hour</button>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="tiles" id="tiles"></div>
+
+  <div class="panel">
+    <h2>Submit a job</h2>
+    <form class="submit" id="form">
+      <div><label>team</label><input name="team" value="vision" required></div>
+      <div><label>GPUs</label>
+        <select name="gpus"><option>1</option><option selected>2</option>
+        <option>4</option><option>8</option></select></div>
+      <div><label>est. minutes</label><input name="est_minutes" type="number" value="30" min="1" step="1"></div>
+      <div><label>actual minutes</label><input name="actual_minutes" type="number" placeholder="= estimate" min="1" step="1"></div>
+      <div><label>priority</label>
+        <select name="priority"><option>low</option><option selected>normal</option>
+        <option>high</option></select></div>
+      <div><label>idempotency key</label><input name="idempotency_key" placeholder="optional"></div>
+      <div><button class="primary" type="submit">Submit</button></div>
+    </form>
+    <div id="formMsg" class="muted" style="margin-top:8px;font-size:12px"></div>
+  </div>
+
+  <div class="cols">
+    <div class="panel">
+      <h2>Queue <span class="muted" id="qcount"></span></h2>
+      <div class="muted" style="font-size:12px;margin:-6px 0 10px">
+        In scheduling order under the active policy — top of this list runs next.
+      </div>
+      <table><thead><tr>
+        <th>job</th><th>team</th><th class="r">GPUs</th><th>priority</th>
+        <th class="r">waiting</th><th class="r">est</th><th></th>
+      </tr></thead><tbody id="queue"></tbody></table>
+    </div>
+
+    <div class="panel">
+      <h2>Cost by team</h2>
+      <div class="muted" style="font-size:12px;margin:-6px 0 10px">
+        Idle GPU time on a node is charged to the teams that used that node.
+      </div>
+      <table><thead><tr>
+        <th>team</th><th class="r">GPU-h</th><th class="r">busy $</th>
+        <th class="r">idle $</th><th class="r">overhead $</th><th class="r">total $</th>
+      </tr></thead><tbody id="cost"></tbody></table>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Nodes <span class="muted" id="ncount"></span></h2>
+    <table><thead><tr>
+      <th>node</th><th>type</th><th>state</th><th>tenant</th>
+      <th style="width:190px">GPUs</th><th>running</th>
+      <th class="r">$/h</th><th class="r">up</th><th class="r">cost</th>
+    </tr></thead><tbody id="nodes"></tbody></table>
+  </div>
+
+  <div class="cols">
+    <div class="panel">
+      <h2>Activity</h2>
+      <div class="log" id="log"></div>
+    </div>
+    <div class="panel">
+      <h2>Policy</h2>
+      <div class="controls" style="margin-bottom:10px">
+        <label style="margin:0">scheduler
+          <select id="cfgPolicy">
+            <option value="fair_share">fair_share</option>
+            <option value="fifo_priority">fifo_priority</option>
+          </select></label>
+        <label style="margin:0">idle reaper (min)
+          <input id="cfgIdle" type="number" min="0" step="1" style="width:72px"></label>
+        <label style="margin:0"><input id="cfgTenant" type="checkbox"> single-tenant nodes</label>
+        <label style="margin:0"><input id="cfgSpot" type="checkbox"> use interruptible</label>
+        <button id="cfgSave">Apply</button>
+      </div>
+      <div class="muted" style="font-size:12px">
+        <strong>fair_share</strong> orders by priority, then by the team that has
+        used least recently, and ages waiting jobs up one rank per 30 minutes so
+        nothing starves. <strong>fifo_priority</strong> is strict priority then
+        submission order — the baseline. Turning off single-tenant nodes lets two
+        teams share a machine: cheaper, and against Security's rule.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmtDur = s => { s=Math.max(0,Math.floor(s));
+  const d=Math.floor(s/86400), h=Math.floor(s%86400/3600), m=Math.floor(s%3600/60);
+  return d? `${d}d ${h}h ${m}m` : h? `${h}h ${m}m` : `${m}m ${s%60}s`; };
+const esc = t => String(t??'').replace(/[&<>"]/g, c =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+let busy = false, dirty = false;
+
+async function refresh(){
+  if (busy) return; busy = true;
+  try {
+    const s = await (await fetch('/state')).json();
+    $('clock').textContent = fmtDur(s.now);
+    $('policy').textContent = s.config.policy;
+    $('regime').innerHTML = `<span class="dot ${s.provider.regime}"></span>provider ${s.provider.regime}`;
+
+    const c = s.capacity, t = s.cost.totals;
+    $('tiles').innerHTML = [
+      ['queued', s.counts.queued, 'jobs waiting'],
+      ['running', s.counts.running, 'jobs on GPUs'],
+      ['done', s.counts.succeeded + s.counts.failed + s.counts.cancelled,
+        `${s.counts.failed} failed · ${s.counts.cancelled} cancelled`],
+      ['nodes', `${c.nodes_live}/${c.max_nodes}`, `${c.gpus_busy}/${c.gpus_total} GPUs busy`],
+      ['spend', '$' + t.cost.toFixed(2), `${t.gpu_hours.toFixed(1)} GPU-hours billed`],
+      ['idle + waste', (t.idle_share_of_bill*100).toFixed(0) + '%', 'of the provider bill'],
+    ].map(([k,v,sub]) =>
+      `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div>
+       <div class="sub">${esc(sub)}</div></div>`).join('');
+
+    $('qcount').textContent = s.queue.length ? `(${s.queue.length})` : '';
+    $('queue').innerHTML = s.queue.length ? s.queue.map(j => `
+      <tr><td>${esc(j.id)}</td><td>${esc(j.team)}</td><td class="r">${j.gpus}</td>
+      <td><span class="pill p-${j.priority}">${j.priority}</span></td>
+      <td class="r">${j.waiting_minutes.toFixed(1)}m</td>
+      <td class="r">${j.est_minutes}m</td>
+      <td class="r"><button class="link" data-cancel="${esc(j.id)}">cancel</button></td></tr>`
+    ).join('') : `<tr><td colspan="7" class="empty">queue empty</td></tr>`;
+
+    $('ncount').textContent = s.nodes.length ? `(${s.nodes.length} live)` : '';
+    $('nodes').innerHTML = s.nodes.length ? s.nodes.map(n => {
+      const busyG = n.gpus_total - n.gpus_free;
+      const cls = n.state === 'launching' ? 'boot' : 'on';
+      const cells = Array.from({length:n.gpus_total}, (_,i) =>
+        `<i class="${n.state==='launching' ? 'boot' : (i < busyG ? 'on':'')}"></i>`).join('');
+      const jobs = n.running_job_ids.length
+        ? n.running_job_ids.map(esc).join(', ') : '<span class="muted">—</span>';
+      return `<tr><td>${esc(n.id)}</td><td>${esc(n.type)}${n.interruptible?' <span class="muted">spot</span>':''}</td>
+        <td class="s-${n.state}">${n.state}</td>
+        <td>${n.tenant ? esc(n.tenant) : '<span class="muted">—</span>'}</td>
+        <td><div class="bar">${cells}</div></td>
+        <td>${jobs}</td>
+        <td class="r">${n.price_per_hour.toFixed(2)}</td>
+        <td class="r">${fmtDur(s.now - n.launched_at)}</td>
+        <td class="r">$${n.cost_so_far.toFixed(2)}</td></tr>`;
+    }).join('') : `<tr><td colspan="9" class="empty">no nodes running — nothing is being billed</td></tr>`;
+
+    $('cost').innerHTML = s.cost.teams.length ? s.cost.teams.map(r => `
+      <tr><td>${esc(r.team)}</td><td class="r">${r.gpu_hours.toFixed(2)}</td>
+      <td class="r">${r.busy_cost.toFixed(2)}</td><td class="r">${r.idle_cost.toFixed(2)}</td>
+      <td class="r">${r.overhead_cost.toFixed(2)}</td>
+      <td class="r"><strong>${r.total_cost.toFixed(2)}</strong></td></tr>`).join('')
+      + `<tr><td class="muted">all</td><td class="r muted">${t.gpu_hours.toFixed(2)}</td>
+         <td class="r"></td><td class="r"></td><td class="r"></td>
+         <td class="r"><strong>${t.cost.toFixed(2)}</strong></td></tr>`
+      : `<tr><td colspan="6" class="empty">nothing billed yet</td></tr>`;
+
+    $('log').textContent = s.log.join('\n') || 'nothing yet';
+
+    if (!dirty){
+      $('cfgPolicy').value = s.config.policy;
+      $('cfgIdle').value = s.config.idle_minutes;
+      $('cfgTenant').checked = s.config.single_tenant;
+      $('cfgSpot').checked = s.config.use_interruptible;
+    }
+  } catch(e){ $('log').textContent = 'cannot reach the broker: ' + e; }
+  finally { busy = false; }
+}
+
+$('queue').addEventListener('click', async ev => {
+  const id = ev.target.dataset.cancel; if (!id) return;
+  await fetch(`/jobs/${id}/cancel`, {method:'POST'}); refresh();
+});
+
+$('form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = new FormData(ev.target), body = {
+    team: f.get('team'), gpus: +f.get('gpus'), est_minutes: +f.get('est_minutes'),
+    priority: f.get('priority'),
+  };
+  if (f.get('actual_minutes')) body.actual_minutes = +f.get('actual_minutes');
+  if (f.get('idempotency_key')) body.idempotency_key = f.get('idempotency_key');
+  const r = await fetch('/jobs', {method:'POST', headers:{'content-type':'application/json'},
+                                  body: JSON.stringify(body)});
+  const j = await r.json();
+  $('formMsg').textContent = r.ok
+    ? (j.created ? `created ${j.job.id}` : `that idempotency key already made ${j.job.id} — no duplicate created`)
+    : `error: ${j.detail}`;
+  refresh();
+});
+
+['cfgPolicy','cfgIdle','cfgTenant','cfgSpot'].forEach(id =>
+  $(id).addEventListener('change', () => dirty = true));
+
+$('cfgSave').addEventListener('click', async () => {
+  await fetch('/config', {method:'POST', headers:{'content-type':'application/json'},
+    body: JSON.stringify({policy: $('cfgPolicy').value, idle_minutes: +$('cfgIdle').value,
+      single_tenant: $('cfgTenant').checked, use_interruptible: $('cfgSpot').checked})});
+  dirty = false; refresh();
+});
+
+$('speed').addEventListener('change', async e => {
+  await fetch('/admin/speed', {method:'POST', headers:{'content-type':'application/json'},
+                               body: JSON.stringify({speed:+e.target.value})});
+  refresh();
+});
+const adv = m => fetch('/admin/advance', {method:'POST',
+  headers:{'content-type':'application/json'}, body: JSON.stringify({minutes:m})}).then(refresh);
+$('adv10').onclick = () => adv(10);
+$('adv60').onclick = () => adv(60);
+
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>

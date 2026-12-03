@@ -63,10 +63,15 @@ class NodeBill:
 
 
 def cost_report(store: Store, now: float, start: float = 0.0,
-                end: float = math.inf) -> dict:
-    """GPU-hours and cost per team over [start, end) of simulated time."""
+                end: float = math.inf, extra_usage: list[dict] | None = None) -> dict:
+    """GPU-hours and cost per team over [start, end) of simulated time.
+
+    `extra_usage` carries the *open* segments of jobs that are still running.
+    The ledger only gets a row when a job ends, so without this a live report
+    would show every in-flight node as pure unattributed waste.
+    """
     end = min(end, now) if end != math.inf else now
-    usage = store.usage_rows()
+    usage = list(store.usage_rows()) + list(extra_usage or [])
     node_rows = store.all_nodes_rows()
 
     # --- per-node: how much of its bill falls in the window -------------
