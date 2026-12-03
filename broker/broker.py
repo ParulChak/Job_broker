@@ -193,7 +193,7 @@ class Broker:
     def drain(self, horizon: float = math.inf, max_events: int = 5_000_000) -> int:
         """Run until nothing is left to do. Used by the trace replay."""
         processed = 0
-        while processed < max_events and self._any_work_left():
+        while processed < max_events:
             nxt = self.events.peek_time()
             if nxt == math.inf or nxt > horizon:
                 break
@@ -272,7 +272,8 @@ class Broker:
         job = self.jobs.get(job_id)
         if job is None or job.state is not JobState.RUNNING:
             return
-        final = JobState.FAILED if job.outcome == "failed" else JobState.SUCCEEDED
+        final = {"failed": JobState.FAILED,
+                 "cancelled": JobState.CANCELLED}.get(job.outcome, JobState.SUCCEEDED)
         self._finish(job, final)
         self._schedule()
 
